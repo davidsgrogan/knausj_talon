@@ -31,9 +31,9 @@ try
                     -- Check if tab exists before accessing properties
                     if aTab exists then
                         try
-                            set tabTitle to title of aTab
+                            -- Match on URL only: titles like "... Gmail Integration - Jetski" caused false positives
                             set tabURL to URL of aTab
-                            if tabTitle contains "Gmail" or tabURL contains "mail.google.com" then
+                            if tabURL starts with "https://mail.google.com/" then
                                 set foundGmailTab to true
                                 set targetWindowObject to aWindow
                                 set targetTabIndex to j

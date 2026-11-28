@@ -55,7 +55,7 @@ class BrowserActions:
             print(
                 f"appscript attempt got {e}, browser_mac.address is falling back to actions.next()")
 
-        print("now trying window.doc")
+        print(f"now trying window.doc (active app: {ui.active_app().name})")
         doc_url = getattr(window, "doc", "") or ""
         if doc_url.startswith(valid_prefixes):
             return doc_url
