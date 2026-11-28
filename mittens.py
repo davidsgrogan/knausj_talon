@@ -20,33 +20,25 @@ try
          return false -- Indicate Chrome running but no windows
     end if
 
-    -- Find the tab
     tell application "Google Chrome"
-        repeat with i from 1 to (count of windows)
-            set aWindow to window i
-            -- Check if window exists before accessing tabs (robustness)
-            if aWindow exists then
-                repeat with j from 1 to (count of tabs of aWindow)
-                    set aTab to tab j of aWindow
-                    -- Check if tab exists before accessing properties
-                    if aTab exists then
-                        try
-                            -- Match on URL only: titles like "... Gmail Integration - Jetski" caused false positives
-                            set tabURL to URL of aTab
-                            if tabURL starts with "https://mail.google.com/" then
-                                set foundGmailTab to true
-                                set targetWindowObject to aWindow
-                                set targetTabIndex to j
-                                exit repeat
-                            end if
-                        on error errMsg number errNum
-                            -- Ignore errors reading properties of specific tabs (e.g., crashed tabs)
-                            -- and continue searching. Output to Talon log if needed.
-                            # log "Minor error reading tab properties - continuing: " & errMsg
-                        end try
-                    end if -- aTab exists
-                end repeat -- end tab loop
-            end if -- aWindow exists
+        -- Fetch every tab URL in ONE Apple Event (a list of lists, in window
+        -- order). Querying tab-by-tab took ~1.8s with ~50 tabs; this ~0.2s.
+        set allURLs to URL of every tab of every window
+
+        -- Search locally; no more Apple Events needed.
+        -- Match on URL only: titles like "... Gmail Integration - Jetski" caused false positives
+        repeat with i from 1 to (count of allURLs)
+            set winURLs to item i of allURLs
+            repeat with j from 1 to (count of winURLs)
+                set tabURL to item j of winURLs
+                -- Skip non-text values (e.g. missing value for a crashed tab)
+                if class of tabURL is text and tabURL starts with "https://mail.google.com/" then
+                    set foundGmailTab to true
+                    set targetWindowObject to window i
+                    set targetTabIndex to j
+                    exit repeat
+                end if
+            end repeat -- end tab loop
             if foundGmailTab then exit repeat -- Exit window loop if found
         end repeat -- end window loop
 
