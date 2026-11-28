@@ -82,8 +82,9 @@ class UserActions:
             # actions.os.run_applescript returns the AppleScript's return value
             was_successful = applescript.run(APPLE_SCRIPT_FOCUS_GMAIL)
 
-            # Check the result (AppleScript 'true'/'false' maps to Python True/False)
-            if was_successful:
+            # applescript.run returns the strings 'true'/'false', not Python
+            # bools, and 'false' is truthy, so compare explicitly.
+            if was_successful == "true":
                 print("Gmail tab focused successfully.")
                 # Optional: Notify on success if you want visual feedback
                 # app.notify("Gmail Tab Focus", "Tab focused successfully.")
