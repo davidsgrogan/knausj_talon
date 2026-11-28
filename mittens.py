@@ -42,23 +42,41 @@ try
             if foundGmailTab then exit repeat -- Exit window loop if found
         end repeat -- end window loop
 
-        -- If found, activate and return true
+        -- If found, bring the Gmail window to the front of Chrome's windows and select the tab
         if foundGmailTab and targetWindowObject is not missing value then
             set index of targetWindowObject to 1
             set active tab index of targetWindowObject to targetTabIndex
-            activate
-            return true -- Indicate Success
-        else
-            -- If loop finished and no tab found
-            return false -- Indicate tab not found
+            -- Don't "activate" here: like a Dock click, it raises EVERY Chrome
+            -- window, covering other apps. Python focuses just this window.
+            return title of active tab of targetWindowObject
         end if
     end tell -- end tell Google Chrome
+
+    return false -- Indicate tab not found
 
 on error mainError number mainErrNum
     -- Propagate error back to Talon/Python to be caught
     error "AppleScript Error: " & mainError number mainErrNum
 end try
 """
+
+def focus_chrome_window(tab_title: str):
+    """Focus only the Chrome window whose active tab is tab_title.
+
+    Chrome's AppleScript "activate" and System Events' "frontmost" both raise
+    every Chrome window, covering other apps. Talon's Window.focus() targets
+    one window. Talon window titles look like
+    "<tab title> - Google Chrome - <profile>", hence startswith.
+    """
+    for w in ui.windows():
+        if w.app.bundle == "com.google.Chrome" and w.title.startswith(tab_title):
+            print(f"focusing Chrome window: {w.title}")
+            w.focus()
+            return
+    # Not found, e.g. the window is on another desktop, which Talon's window
+    # list doesn't include. Fall back to activating Chrome (raises all windows).
+    print(f"no Talon window titled {tab_title!r}; activating all of Chrome")
+    applescript.run('tell application "Google Chrome" to activate')
 
 # Register the action with Talon
 @mod.action_class
@@ -70,13 +88,12 @@ class UserActions:
         """
         print("Talon action: focus_gmail_tab_action executing...") # For Talon log visibility
         try:
-            # Execute the embedded AppleScript string
-            # actions.os.run_applescript returns the AppleScript's return value
-            was_successful = applescript.run(APPLE_SCRIPT_FOCUS_GMAIL)
+            # Returns the Gmail tab's title on success, or the string 'false'
+            # (applescript.run returns strings, not Python bools).
+            tab_title = applescript.run(APPLE_SCRIPT_FOCUS_GMAIL)
 
-            # applescript.run returns the strings 'true'/'false', not Python
-            # bools, and 'false' is truthy, so compare explicitly.
-            if was_successful == "true":
+            if tab_title and tab_title != "false":
+                focus_chrome_window(tab_title)
                 print("Gmail tab focused successfully.")
                 # Optional: Notify on success if you want visual feedback
                 # app.notify("Gmail Tab Focus", "Tab focused successfully.")
