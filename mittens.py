@@ -1,110 +1,115 @@
-from talon import Module, actions, app, ui
+from talon import Module, app, ui
 from talon.mac import applescript
 
 mod = Module()
 
-# Store the AppleScript code as a multi-line string
-# This version returns true on success, false if not found/not running
-APPLE_SCRIPT_FOCUS_GMAIL = """
-set foundGmailTab to false
-set targetWindowObject to missing value
-set targetTabIndex to -1
+CHROME_BUNDLE = "com.google.Chrome"
 
-try
-    -- Check if Chrome is running AND has windows (prevents error if launched but no window yet)
-    if application "Google Chrome" is not running then
-        return false -- Indicate Chrome not running
-    end if
-    -- Check if there are any windows to iterate through
-    if windows of application "Google Chrome" is {} then
-         return false -- Indicate Chrome running but no windows
-    end if
+# Lists the Chrome windows that have a Gmail tab, in Chrome's window order
+# (most recently used first, regardless of desktop). One line per window:
+#   <window id> TAB <gmail tab index> TAB <active tab title>
+# Each "X of every window" below is ONE Apple Event; querying tab-by-tab took
+# ~1.8s with ~50 tabs, this takes ~0.3s.
+APPLE_SCRIPT_FIND_GMAIL_WINDOWS = """
+-- Without this check, "tell application" would launch Chrome.
+if application "Google Chrome" is not running then return ""
 
-    tell application "Google Chrome"
-        -- Fetch every tab URL in ONE Apple Event (a list of lists, in window
-        -- order). Querying tab-by-tab took ~1.8s with ~50 tabs; this ~0.2s.
-        set allURLs to URL of every tab of every window
+tell application "Google Chrome"
+    set winIDs to id of every window
+    set winTitles to title of active tab of every window
+    set allURLs to URL of every tab of every window
+end tell
 
-        -- Search locally; no more Apple Events needed.
-        -- Match on URL only: titles like "... Gmail Integration - Jetski" caused false positives
-        repeat with i from 1 to (count of allURLs)
-            set winURLs to item i of allURLs
-            repeat with j from 1 to (count of winURLs)
-                set tabURL to item j of winURLs
-                -- Skip non-text values (e.g. missing value for a crashed tab)
-                if class of tabURL is text and tabURL starts with "https://mail.google.com/" then
-                    set foundGmailTab to true
-                    set targetWindowObject to window i
-                    set targetTabIndex to j
-                    exit repeat
-                end if
-            end repeat -- end tab loop
-            if foundGmailTab then exit repeat -- Exit window loop if found
-        end repeat -- end window loop
-
-        -- If found, bring the Gmail window to the front of Chrome's windows and select the tab
-        if foundGmailTab and targetWindowObject is not missing value then
-            set index of targetWindowObject to 1
-            set active tab index of targetWindowObject to targetTabIndex
-            -- Don't "activate" here: like a Dock click, it raises EVERY Chrome
-            -- window, covering other apps. Python focuses just this window.
-            return title of active tab of targetWindowObject
+set out to ""
+repeat with i from 1 to (count of allURLs)
+    set winURLs to item i of allURLs
+    repeat with j from 1 to (count of winURLs)
+        set tabURL to item j of winURLs
+        -- Match on URL only: titles like "... Gmail Integration - Jetski"
+        -- caused false positives. Skip non-text values (e.g. missing value
+        -- for a crashed tab).
+        if class of tabURL is text and tabURL starts with "https://mail.google.com/" then
+            set out to out & (item i of winIDs) & tab & j & tab & (item i of winTitles) & linefeed
+            exit repeat
         end if
-    end tell -- end tell Google Chrome
-
-    return false -- Indicate tab not found
-
-on error mainError number mainErrNum
-    -- Propagate error back to Talon/Python to be caught
-    error "AppleScript Error: " & mainError number mainErrNum
-end try
+    end repeat
+end repeat
+return out
 """
 
-def focus_chrome_window(tab_title: str):
-    """Focus only the Chrome window whose active tab is tab_title.
 
-    Chrome's AppleScript "activate" and System Events' "frontmost" both raise
-    every Chrome window, covering other apps. Talon's Window.focus() targets
-    one window. Talon window titles look like
-    "<tab title> - Google Chrome - <profile>", hence startswith.
+def find_gmail_windows() -> list[tuple[int, int, str]]:
+    """Returns (chrome window id, gmail tab index, active tab title)."""
+    result = []
+    for line in applescript.run(APPLE_SCRIPT_FIND_GMAIL_WINDOWS).splitlines():
+        if not line:
+            continue
+        window_id, tab_index, title = line.split("\t", 2)
+        result.append((int(window_id), int(tab_index), title))
+    return result
+
+
+def talon_window_for(title: str, windows: list) -> ui.Window | None:
+    """Maps a Chrome AppleScript window to a Talon window by its active tab title.
+
+    Talon titles look like "<tab title> - Google Chrome - <profile>", sometimes
+    with Chrome additions like "- High memory usage - 867 MB" in between, hence
+    startswith. An empty title would match every window, so it never matches.
     """
-    for w in ui.windows():
-        if w.app.bundle == "com.google.Chrome" and w.title.startswith(tab_title):
-            print(f"focusing Chrome window: {w.title}")
-            w.focus()
-            return
-    # Not found, e.g. the window is on another desktop, which Talon's window
-    # list doesn't include. Fall back to activating Chrome (raises all windows).
-    print(f"no Talon window titled {tab_title!r}; activating all of Chrome")
-    applescript.run('tell application "Google Chrome" to activate')
+    if not title:
+        return None
+    for w in windows:
+        if w.title.startswith(title):
+            return w
+    return None
 
-# Register the action with Talon
+
 @mod.action_class
 class UserActions:
     def focus_gmail_tab_action():
-        """
-        Runs an embedded AppleScript to find and focus a Gmail tab in Chrome.
-        Handles success, failure (not found/not running), and errors via Talon notifications.
-        """
-        print("Talon action: focus_gmail_tab_action executing...") # For Talon log visibility
+        """Find a Gmail tab in Chrome, preferring the current desktop, select
+        it, and bring only its window to the front."""
+        print("Talon action: focus_gmail_tab_action executing...")
         try:
-            # Returns the Gmail tab's title on success, or the string 'false'
-            # (applescript.run returns strings, not Python bools).
-            tab_title = applescript.run(APPLE_SCRIPT_FOCUS_GMAIL)
+            candidates = find_gmail_windows()
+            if not candidates:
+                print("Gmail tab not found or Chrome not running.")
+                app.notify("Gmail Tab Focus", "Gmail tab not found or Chrome not running.")
+                return
 
-            if tab_title and tab_title != "false":
-                focus_chrome_window(tab_title)
-                print("Gmail tab focused successfully.")
-                # Optional: Notify on success if you want visual feedback
-                # app.notify("Gmail Tab Focus", "Tab focused successfully.")
+            chrome_windows = [w for w in ui.windows() if w.app.bundle == CHROME_BUNDLE]
+            matched = [
+                (window_id, tab_index, talon_window_for(title, chrome_windows))
+                for window_id, tab_index, title in candidates
+            ]
+            # Talon marks windows on other desktops as hidden. Chrome's own
+            # window order ignores desktops, so prefer one on this desktop.
+            window_id, tab_index, talon_window = next(
+                (m for m in matched if m[2] is not None and not m[2].hidden),
+                matched[0],
+            )
+
+            # Making it Chrome's front (main) window matters: when focus()
+            # activates Chrome, macOS switches to the desktop of Chrome's main
+            # window, which otherwise could be a different one.
+            applescript.run(f"""
+tell application "Google Chrome"
+    set gmailWindow to window id {window_id}
+    set active tab index of gmailWindow to {tab_index}
+    set index of gmailWindow to 1
+end tell
+""")
+
+            if talon_window is not None:
+                # Raises only this window. Chrome's "activate" and System
+                # Events' "frontmost" raise every Chrome window.
+                print(f"focusing Chrome window: {talon_window.title}")
+                talon_window.focus()
             else:
-                # Handle cases where script returned false (Chrome not running, no windows, or tab not found)
-                print("Gmail tab not found or Chrome not running/ready.")
-                app.notify("Gmail Tab Focus", "Gmail tab not found or Chrome not running/ready.")
-
+                print("couldn't map Gmail window to a Talon window; activating all of Chrome")
+                applescript.run('tell application "Google Chrome" to activate')
+            print("Gmail tab focused successfully.")
         except Exception as e:
-            # Catch errors propagated from AppleScript's 'on error' block
-            # or other potential Python exceptions during execution.
-            error_message = f"Error executing focus_gmail_tab script: {e}"
-            print(error_message) # Log detailed error
-            app.notify("Gmail Tab Focus Script Error", "Check Talon log for details.") # User-friendly notification
+            # AppleScript errors arrive here as Python exceptions.
+            print(f"Error executing focus_gmail_tab script: {e}")
+            app.notify("Gmail Tab Focus Script Error", "Check Talon log for details.")
