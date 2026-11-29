@@ -1,0 +1,10 @@
+list: user.chrome_site
+-
+# Values are space-separated URL prefixes: a tab matches if its URL starts with
+# any of them. When no tab matches, the first one is opened in a new tab.
+gmail: https://mail.google.com/
+cemail: https://mail.google.com/
+jet ski: https://jetski.corp.google.com/
+gemini: https://gemini.google.com/
+c r d: https://remotedesktop.corp.google.com/ https://remotedesktop.google.com/
+remote desktop: https://remotedesktop.corp.google.com/ https://remotedesktop.google.com/
